@@ -1,0 +1,36 @@
+server:
+  http_port: 8080
+  grpc_port: 9090
+  node_id: "local"
+  node_address: "127.0.0.1:8080"
+
+db:
+  host: "127.0.0.1"
+  port: 5432
+  user: "cloudfs"
+  password: "cloudfspassword"
+  dbname: "secureflow"
+  max_connections: 20
+
+redis:
+  addr: "127.0.0.1:6379"
+  password: ""
+  db: 0
+
+lsm:
+  data_dir: "./data/lsm"
+  wal_dir: "./data/wal"
+  memtable_max_size_mb: 64
+  block_cache_size_mb: 256
+  bloom_fpr: 0.01
+
+cluster:
+  virtual_nodes: 150
+  replication_factor: 3
+  gossip_interval_ms: 1000
+  suspect_phi: 8.0
+  dead_phi: 12.0
+
+privacy:
+  audit_enabled: true
+  pii_scan_enabled: true

@@ -1,0 +1,65 @@
+version: '3.8'
+services:
+  secureflow-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=cloudfs
+      - DB_PASSWORD=cloudfspassword
+      - DB_NAME=secureflow
+      - REDIS_ADDR=redis:6379
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./data:/app/data
+
+  secureflow-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://secureflow-backend:8080/api/v1
+    depends_on:
+      - secureflow-backend
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: cloudfs
+      POSTGRES_PASSWORD: cloudfspassword
+      POSTGRES_DB: secureflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:
