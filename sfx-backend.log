@@ -1,0 +1,12 @@
+{"level":"info","ts":1780777188.9626021,"caller":"server/main.go:43","msg":"Starting SecureFlow-X server"}
+{"level":"info","ts":1780777188.9630687,"caller":"server/main.go:59","msg":"Running migrations"}
+{"level":"warn","ts":1780777188.9673684,"caller":"server/main.go:62","msg":"Migration may have already run","error":"ERROR: relation \"nodes\" already exists (SQLSTATE 42P07)"}
+{"level":"info","ts":1780777188.9673948,"caller":"server/main.go:69","msg":"Initializing LSM storage engine"}
+{"level":"info","ts":1780777188.9674335,"caller":"server/main.go:76","msg":"Initializing cluster components"}
+{"level":"info","ts":1780777188.9674962,"caller":"server/main.go:98","msg":"Initializing streaming components"}
+{"level":"info","ts":1780777188.9675014,"caller":"server/main.go:104","msg":"Initializing privacy engine"}
+{"level":"info","ts":1780777188.9675057,"caller":"server/main.go:114","msg":"Initializing metrics"}
+{"level":"info","ts":1780777188.9675097,"caller":"server/main.go:117","msg":"Starting HTTP server"}
+{"level":"info","ts":1780777188.9676178,"caller":"grpc/server.go:21","msg":"gRPC server would start here","addr":":9090"}
+{"level":"info","ts":1780777188.967678,"caller":"server/main.go:141","msg":"HTTP server listening","port":8080}
+{"level":"fatal","ts":1780777188.9678173,"caller":"server/main.go:143","msg":"HTTP server failed","error":"listen tcp :8080: bind: address already in use","stacktrace":"main.main.func2\n\t/home/oclaw/.copenclaw/SecureFlow-X/backend/cmd/server/main.go:143"}
