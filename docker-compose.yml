@@ -1,36 +1,6 @@
-version: '3.8'
+version: "3.8"
+
 services:
-  secureflow-backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    ports:
-      - "8080:8080"
-      - "9090:9090"
-    environment:
-      - DB_HOST=postgres
-      - DB_PORT=5432
-      - DB_USER=cloudfs
-      - DB_PASSWORD=cloudfspassword
-      - DB_NAME=secureflow
-      - REDIS_ADDR=redis:6379
-    depends_on:
-      - postgres
-      - redis
-    volumes:
-      - ./data:/app/data
-
-  secureflow-frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    ports:
-      - "3000:3000"
-    environment:
-      - NEXT_PUBLIC_API_URL=http://secureflow-backend:8080/api/v1
-    depends_on:
-      - secureflow-backend
-
   postgres:
     image: postgres:16
     environment:
@@ -47,19 +17,103 @@ services:
     ports:
       - "6379:6379"
 
-  prometheus:
-    image: prom/prometheus:latest
+  secureflow-node1:
+    image: golang:1.23
+    working_dir: /workspace/backend
+    command: sh -c "/usr/local/go/bin/go run ./cmd/server"
+    environment:
+      DATABASE_URL: postgres://cloudfs:cloudfspassword@postgres:5432/secureflow?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      PORT: 8080
+      GRPC_PORT: 9090
+      NODE_ID: node-1
+      NODE_ADDRESS: secureflow-node1:8080
+      LSM_DATA_DIR: /workspace/runtime/node1/lsm
+      LSM_WAL_DIR: /workspace/runtime/node1/wal
+      SEED_NODES: secureflow-node2:8091,secureflow-node3:8092
     ports:
-      - "9091:9090"
+      - "8080:8080"
+    depends_on:
+      - postgres
+      - redis
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - ./:/workspace
+
+  secureflow-node2:
+    image: golang:1.23
+    working_dir: /workspace/backend
+    command: sh -c "/usr/local/go/bin/go run ./cmd/server"
+    environment:
+      DATABASE_URL: postgres://cloudfs:cloudfspassword@postgres:5432/secureflow?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      PORT: 8091
+      GRPC_PORT: 9091
+      NODE_ID: node-2
+      NODE_ADDRESS: secureflow-node2:8091
+      LSM_DATA_DIR: /workspace/runtime/node2/lsm
+      LSM_WAL_DIR: /workspace/runtime/node2/wal
+      SEED_NODES: secureflow-node1:8080
+    ports:
+      - "8091:8091"
+    depends_on:
+      - secureflow-node1
+    volumes:
+      - ./:/workspace
+
+  secureflow-node3:
+    image: golang:1.23
+    working_dir: /workspace/backend
+    command: sh -c "/usr/local/go/bin/go run ./cmd/server"
+    environment:
+      DATABASE_URL: postgres://cloudfs:cloudfspassword@postgres:5432/secureflow?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      PORT: 8092
+      GRPC_PORT: 9092
+      NODE_ID: node-3
+      NODE_ADDRESS: secureflow-node3:8092
+      LSM_DATA_DIR: /workspace/runtime/node3/lsm
+      LSM_WAL_DIR: /workspace/runtime/node3/wal
+      SEED_NODES: secureflow-node1:8080
+    ports:
+      - "8092:8092"
+    depends_on:
+      - secureflow-node1
+    volumes:
+      - ./:/workspace
+
+  frontend:
+    image: node:22.22.3
+    working_dir: /workspace/frontend
+    command: sh -c "npm install && npm run dev -- --hostname 0.0.0.0 --port 3001"
+    environment:
+      NEXT_PUBLIC_API_URL: http://secureflow-node1:8080/api/v1
+    ports:
+      - "3001:3001"
+    depends_on:
+      - secureflow-node1
+    volumes:
+      - ./:/workspace
+
+  prometheus:
+    image: prometheus/prometheus:v2.54.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - secureflow-node1
+      - secureflow-node2
+      - secureflow-node3
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:11.0.0
     ports:
-      - "3001:3000"
+      - "3002:3000"
     depends_on:
       - prometheus
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
 
 volumes:
   postgres_data:

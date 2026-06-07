@@ -3,6 +3,7 @@ package gossip
 import (
 	"context"
 	"math/rand"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,19 +21,19 @@ const (
 )
 
 type GossipNode struct {
-	ID          string
-	Address     string
-	Status      NodeStatus
-	Generation  uint64
-	Heartbeat   uint64
-	LastUpdated time.Time
+	ID          string     `json:"node_id"`
+	Address     string     `json:"address"`
+	Status      NodeStatus `json:"state"`
+	Generation  uint64     `json:"generation"`
+	Heartbeat   uint64     `json:"heartbeat"`
+	LastUpdated time.Time  `json:"last_updated"`
 }
 
 type RumorEntry struct {
-	Type      string
-	NodeID    string
-	Timestamp time.Time
-	Data      map[string]interface{}
+	Type      string                 `json:"type"`
+	NodeID    string                 `json:"node_id"`
+	Timestamp time.Time              `json:"timestamp"`
+	Data      map[string]interface{} `json:"data"`
 }
 
 type Transport interface {
@@ -40,8 +41,8 @@ type Transport interface {
 }
 
 type GossipMessage struct {
-	SenderID string
-	States   []GossipNode
+	SenderID string       `json:"sender_id"`
+	States   []GossipNode `json:"states"`
 }
 
 type GossipProtocol struct {
@@ -56,6 +57,12 @@ type GossipProtocol struct {
 }
 
 func NewGossipProtocol(localNode *GossipNode, transport Transport, logger *zap.Logger) *GossipProtocol {
+	if localNode.Generation == 0 {
+		localNode.Generation = 1
+	}
+	if localNode.LastUpdated.IsZero() {
+		localNode.LastUpdated = time.Now()
+	}
 	return &GossipProtocol{
 		localNode: localNode,
 		peers:     make(map[string]*GossipNode),
@@ -81,110 +88,128 @@ func (g *GossipProtocol) Start(ctx context.Context) error {
 
 func (g *GossipProtocol) gossipRound() {
 	g.rounds.Add(1)
-	
-	// Increment local heartbeat
+
+	g.mu.Lock()
 	g.localNode.Heartbeat++
 	g.localNode.LastUpdated = time.Now()
+	g.mu.Unlock()
 
-	// Select random peers
-	peers := g.selectRandomPeers(3)
-	if len(peers) == 0 {
+	if g.transport == nil {
+		g.checkFailures()
 		return
 	}
 
-	// Build message
-	msg := g.buildGossipMessage()
+	peers := g.selectRandomPeers(3)
+	if len(peers) == 0 {
+		g.checkFailures()
+		return
+	}
 
-	// Send to selected peers
+	msg := g.buildGossipMessage()
 	for _, peer := range peers {
 		if err := g.transport.Send(peer.Address, msg); err != nil {
-			g.logger.Warn("Failed to send gossip",
-				zap.String("peer", peer.ID),
-				zap.Error(err))
+			g.logger.Warn("Failed to send gossip", zap.String("peer", peer.ID), zap.Error(err))
 		}
 	}
 
-	// Check for failures
 	g.checkFailures()
 }
 
 func (g *GossipProtocol) buildGossipMessage() GossipMessage {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-
-	states := []GossipNode{*g.localNode}
-	for _, peer := range g.peers {
-		states = append(states, *peer)
-	}
-
-	return GossipMessage{
-		SenderID: g.localNode.ID,
-		States:   states,
-	}
+	return GossipMessage{SenderID: g.localNode.ID, States: g.GetAllStates()}
 }
 
 func (g *GossipProtocol) HandleGossipMessage(msg GossipMessage) error {
+	for _, state := range msg.States {
+		g.UpsertPeer(state)
+	}
+	return nil
+}
+
+func (g *GossipProtocol) UpsertPeer(state GossipNode) {
+	if state.ID == "" || state.ID == g.localNode.ID {
+		return
+	}
+
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	for _, state := range msg.States {
-		if state.ID == g.localNode.ID {
-			continue
-		}
-
-		existing, found := g.peers[state.ID]
-		if !found {
-			// New node
-			g.peers[state.ID] = &GossipNode{
-				ID:          state.ID,
-				Address:     state.Address,
-				Status:      state.Status,
-				Generation:  state.Generation,
-				Heartbeat:   state.Heartbeat,
-				LastUpdated: time.Now(),
-			}
-			g.logger.Info("Discovered new node", zap.String("node_id", state.ID))
-		} else {
-			// Update if newer
-			if state.Generation > existing.Generation ||
-				(state.Generation == existing.Generation && state.Heartbeat > existing.Heartbeat) {
-				existing.Generation = state.Generation
-				existing.Heartbeat = state.Heartbeat
-				existing.Status = state.Status
-				existing.LastUpdated = time.Now()
-			}
-		}
+	if state.Generation == 0 {
+		state.Generation = 1
+	}
+	if state.LastUpdated.IsZero() {
+		state.LastUpdated = time.Now()
 	}
 
-	return nil
+	existing, found := g.peers[state.ID]
+	if !found {
+		peer := state
+		g.peers[state.ID] = &peer
+		g.logger.Info("Discovered new node", zap.String("node_id", state.ID))
+		return
+	}
+
+	if state.Generation > existing.Generation ||
+		(state.Generation == existing.Generation && state.Heartbeat >= existing.Heartbeat) {
+		existing.Address = state.Address
+		existing.Status = state.Status
+		existing.Generation = state.Generation
+		existing.Heartbeat = state.Heartbeat
+		existing.LastUpdated = state.LastUpdated
+	}
+}
+
+func (g *GossipProtocol) GetLocalState() GossipNode {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return *g.localNode
 }
 
 func (g *GossipProtocol) GetPeerStates() map[string]*GossipNode {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
-	peers := make(map[string]*GossipNode)
+	peers := make(map[string]*GossipNode, len(g.peers))
 	for id, peer := range g.peers {
-		peers[id] = &GossipNode{
-			ID:          peer.ID,
-			Address:     peer.Address,
-			Status:      peer.Status,
-			Generation:  peer.Generation,
-			Heartbeat:   peer.Heartbeat,
-			LastUpdated: peer.LastUpdated,
-		}
+		peerCopy := *peer
+		peers[id] = &peerCopy
 	}
 	return peers
+}
+
+func (g *GossipProtocol) GetAllStates() []GossipNode {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	states := make([]GossipNode, 0, len(g.peers)+1)
+	states = append(states, *g.localNode)
+
+	ids := make([]string, 0, len(g.peers))
+	for id := range g.peers {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		states = append(states, *g.peers[id])
+	}
+	return states
+}
+
+func (g *GossipProtocol) Round() int64 {
+	return g.rounds.Load()
 }
 
 func (g *GossipProtocol) GetRumors(limit int) []RumorEntry {
 	g.rumorsMu.Lock()
 	defer g.rumorsMu.Unlock()
 
-	if limit > len(g.rumors) {
+	if len(g.rumors) == 0 {
+		return make([]RumorEntry, 0)
+	}
+	if limit <= 0 || limit > len(g.rumors) {
 		limit = len(g.rumors)
 	}
-	return append([]RumorEntry(nil), g.rumors[len(g.rumors)-limit:]...)
+	return append(make([]RumorEntry, 0, limit), g.rumors[len(g.rumors)-limit:]...)
 }
 
 func (g *GossipProtocol) AddRumor(rumor RumorEntry) {
@@ -201,21 +226,15 @@ func (g *GossipProtocol) selectRandomPeers(count int) []*GossipNode {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
-	if len(g.peers) <= count {
-		peers := make([]*GossipNode, 0, len(g.peers))
-		for _, peer := range g.peers {
-			if peer.Status != StatusDead && peer.Status != StatusLeft {
-				peers = append(peers, peer)
-			}
-		}
-		return peers
-	}
-
-	var candidates []*GossipNode
+	candidates := make([]*GossipNode, 0, len(g.peers))
 	for _, peer := range g.peers {
 		if peer.Status != StatusDead && peer.Status != StatusLeft {
 			candidates = append(candidates, peer)
 		}
+	}
+
+	if len(candidates) <= count {
+		return candidates
 	}
 
 	rand.Shuffle(len(candidates), func(i, j int) {
@@ -225,7 +244,6 @@ func (g *GossipProtocol) selectRandomPeers(count int) []*GossipNode {
 	if count > len(candidates) {
 		count = len(candidates)
 	}
-
 	return candidates[:count]
 }
 
@@ -239,7 +257,6 @@ func (g *GossipProtocol) checkFailures() {
 
 	for _, peer := range g.peers {
 		elapsed := now.Sub(peer.LastUpdated)
-		
 		if elapsed > deadThreshold && peer.Status != StatusDead {
 			peer.Status = StatusDead
 			g.logger.Warn("Node marked as DEAD", zap.String("node_id", peer.ID))

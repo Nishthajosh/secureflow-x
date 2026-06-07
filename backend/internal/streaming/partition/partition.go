@@ -77,7 +77,7 @@ func (p *Partition) Append(key, value []byte, headers map[string]string) (int64,
 	// Build record: [offset][timestamp][key_len][key][value_len][value][headers_len][headers]
 	recordSize := 8 + 8 + 4 + len(key) + 4 + len(value) + 4 + len(headersBuf)
 	buf := make([]byte, recordSize)
-	
+
 	pos := 0
 	binary.LittleEndian.PutUint64(buf[pos:pos+8], uint64(offset))
 	pos += 8
@@ -117,8 +117,11 @@ func (p *Partition) Read(startOffset, limit int64) ([]PartitionRecord, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
-	if startOffset < p.startOffset || startOffset >= p.endOffset {
+	if startOffset < p.startOffset {
 		return nil, fmt.Errorf("offset out of range")
+	}
+	if startOffset >= p.endOffset {
+		return make([]PartitionRecord, 0), nil
 	}
 
 	// Seek to offset
@@ -176,21 +179,21 @@ func (p *Partition) readRecord() (PartitionRecord, error) {
 func (p *Partition) findFilePosition(offset int64) (int64, error) {
 	// Linear scan through index file (simplified)
 	p.indexFile.Seek(0, 0)
-	
+
 	for {
 		entry := make([]byte, 16)
 		if _, err := p.indexFile.Read(entry); err != nil {
 			break
 		}
-		
+
 		entryOffset := int64(binary.LittleEndian.Uint64(entry[0:8]))
 		filePos := int64(binary.LittleEndian.Uint64(entry[8:16]))
-		
+
 		if entryOffset == offset {
 			return filePos, nil
 		}
 	}
-	
+
 	return 0, fmt.Errorf("offset not found in index")
 }
 
@@ -215,13 +218,13 @@ func serializeHeaders(headers map[string]string) []byte {
 	countBuf := make([]byte, 4)
 	binary.LittleEndian.PutUint32(countBuf, uint32(len(headers)))
 	buf = append(buf, countBuf...)
-	
+
 	for k, v := range headers {
 		klenBuf := make([]byte, 4)
 		binary.LittleEndian.PutUint32(klenBuf, uint32(len(k)))
 		buf = append(buf, klenBuf...)
 		buf = append(buf, []byte(k)...)
-		
+
 		vlenBuf := make([]byte, 4)
 		binary.LittleEndian.PutUint32(vlenBuf, uint32(len(v)))
 		buf = append(buf, vlenBuf...)
@@ -234,11 +237,11 @@ func deserializeHeaders(data []byte) map[string]string {
 	if len(data) < 4 {
 		return nil
 	}
-	
+
 	count := binary.LittleEndian.Uint32(data[0:4])
 	headers := make(map[string]string)
 	pos := 4
-	
+
 	for i := uint32(0); i < count; i++ {
 		if pos+4 > len(data) {
 			break
@@ -250,7 +253,7 @@ func deserializeHeaders(data []byte) map[string]string {
 		}
 		key := string(data[pos : pos+int(klen)])
 		pos += int(klen)
-		
+
 		if pos+4 > len(data) {
 			break
 		}
@@ -261,9 +264,9 @@ func deserializeHeaders(data []byte) map[string]string {
 		}
 		value := string(data[pos : pos+int(vlen)])
 		pos += int(vlen)
-		
+
 		headers[key] = value
 	}
-	
+
 	return headers
 }

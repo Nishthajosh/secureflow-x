@@ -3,7 +3,10 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  - job_name: 'secureflow'
+  - job_name: secureflow
+    metrics_path: /metrics
     static_configs:
-      - targets: ['localhost:8080']
-    metrics_path: '/metrics'
+      - targets:
+          - secureflow-node1:8080
+          - secureflow-node2:8091
+          - secureflow-node3:8092

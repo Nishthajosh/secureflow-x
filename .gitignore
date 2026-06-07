@@ -1,0 +1,4 @@
+secureflow-server
+sfx-node*.log
+backend/data/node*/
+backend/data/streaming/int-*/

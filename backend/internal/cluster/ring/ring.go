@@ -59,7 +59,6 @@ func (r *Ring) AddNode(node *Node) error {
 		return fmt.Errorf("node %s already exists", node.ID)
 	}
 
-	// Generate virtual node tokens
 	node.Tokens = make([]uint32, r.vnodes)
 	for i := 0; i < r.vnodes; i++ {
 		hash := md5.Sum([]byte(fmt.Sprintf("%s-%d", node.ID, i)))
@@ -70,7 +69,6 @@ func (r *Ring) AddNode(node *Node) error {
 
 	r.nodes[node.ID] = node
 	r.sortTokens()
-
 	return nil
 }
 
@@ -83,7 +81,6 @@ func (r *Ring) RemoveNode(nodeID string) error {
 		return fmt.Errorf("node %s not found", nodeID)
 	}
 
-	// Remove tokens
 	newTokens := make([]Token, 0, len(r.tokens)-len(node.Tokens))
 	for _, t := range r.tokens {
 		if t.NodeID != nodeID {
@@ -91,7 +88,6 @@ func (r *Ring) RemoveNode(nodeID string) error {
 		}
 	}
 	r.tokens = newTokens
-
 	delete(r.nodes, nodeID)
 	return nil
 }
@@ -106,9 +102,7 @@ func (r *Ring) GetNode(key []byte) (*Node, error) {
 
 	hash := r.hashKey(key)
 	idx := r.findToken(hash)
-	nodeID := r.tokens[idx].NodeID
-
-	return r.nodes[nodeID], nil
+	return r.nodes[r.tokens[idx].NodeID], nil
 }
 
 func (r *Ring) GetNodes(key []byte, replicationFactor int) ([]*Node, error) {
@@ -121,9 +115,8 @@ func (r *Ring) GetNodes(key []byte, replicationFactor int) ([]*Node, error) {
 
 	hash := r.hashKey(key)
 	idx := r.findToken(hash)
-
 	seen := make(map[string]bool)
-	var nodes []*Node
+	nodes := make([]*Node, 0, len(r.nodes))
 
 	for len(nodes) < replicationFactor && len(seen) < len(r.nodes) {
 		nodeID := r.tokens[idx].NodeID
@@ -142,7 +135,7 @@ func (r *Ring) GetTokenRanges() []TokenRange {
 	defer r.mu.RUnlock()
 
 	if len(r.tokens) == 0 {
-		return nil
+		return make([]TokenRange, 0)
 	}
 
 	ranges := make([]TokenRange, len(r.tokens))
@@ -151,13 +144,8 @@ func (r *Ring) GetTokenRanges() []TokenRange {
 		if i > 0 {
 			start = r.tokens[i-1].Hash + 1
 		}
-		ranges[i] = TokenRange{
-			Start:  start,
-			End:    r.tokens[i].Hash,
-			NodeID: r.tokens[i].NodeID,
-		}
+		ranges[i] = TokenRange{Start: start, End: r.tokens[i].Hash, NodeID: r.tokens[i].NodeID}
 	}
-
 	return ranges
 }
 
